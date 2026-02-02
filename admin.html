@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>打卡管理後台</title>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            margin: 0;
+            padding: 0;
+            background: #f8f9fa;
+        }
+
+        .login-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+
+        .login-box {
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            text-align: center;
+        }
+
+        .container {
+            padding: 20px;
+            max-width: 1200px;
+            margin: 0 auto;
+            display: none;
+        }
+
+        /* Hidden by default */
+        h1 {
+            color: #333;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 20px;
+            background: white;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        }
+
+        th,
+        td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #dee2e6;
+        }
+
+        th {
+            background: #343a40;
+            color: white;
+        }
+
+        tr:hover {
+            background-color: #f1f1f1;
+        }
+
+        #map {
+            height: 500px;
+            width: 100%;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        }
+
+        .photo-thumb {
+            width: 50px;
+            height: 50px;
+            object-fit: cover;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 999;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            justify-content: center;
+            align-items: center;
+        }
+
+        .modal img {
+            max-width: 90%;
+            max-height: 90%;
+            border-radius: 5px;
+        }
+
+        @media (max-width: 768px) {
+            #main-content>div {
+                flex-direction: column;
+            }
+
+            #main-content>div>div {
+                min-width: 100% !important;
+            }
+
+            #map {
+                height: 300px;
+            }
+
+            .login-box {
+                width: 90%;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <!-- Login Overlay -->
+    <div id="login-overlay" class="login-overlay">
+        <div class="login-box">
+            <h2>管理員登入</h2>
+            <input type="password" id="password" placeholder="請輸入密碼" style="padding: 10px; width: 200px;">
+            <br><br>
+            <button onclick="login()"
+                style="padding: 10px 20px; background: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer;">登入</button>
+            <p id="login-error" style="color: red; display: none;">密碼錯誤</p>
+        </div>
+    </div>
+
+    <!-- Main Content -->
+    <div id="main-content" class="container">
+        <h1>打卡紀錄管理</h1>
+        <div style="display: flex; gap: 20px; flex-wrap: wrap;">
+            <div style="flex: 1; min-width: 500px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                    <h3>打卡名單</h3>
+                    <div>
+                        <button onclick="downloadCSV()"
+                            style="background: #28a745; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer; margin-right: 5px;">
+                            📥 下載報表 (CSV)
+                        </button>
+                        <button onclick="clearRecords()"
+                            style="background: #dc3545; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer;">
+                            🗑️ 清空紀錄
+                        </button>
+                    </div>
+                </div>
+                <div style="overflow-x: auto;">
+                    <tbody id="records-body">
+                        <table id="records-table">
+                            <thead>
+                                <tr>
+                                    <th>姓名</th>
+                                    <th>機構/單位</th>
+                                    <th>類別</th>
+                                    <th>時間</th>
+                                    <th>座標</th>
+                                    <th>照片</th>
+                                </tr>
+                            </thead>
+                            <tbody id="records-list">
+                                <!-- Rows injected here -->
+                            </tbody>
+                        </table>
+                    </tbody>
+                </div>
+            </div>
+            <div style="flex: 1; min-width: 500px;">
+                <h3>位置分佈地圖</h3>
+                <div id="map"></div>
+
+                <h3>設定打卡目的地</h3>
+                <div
+                    style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
+
+                    <!-- Address Search -->
+                    <div style="margin-bottom: 15px; border-bottom: 1px solid #eee; padding-bottom: 15px;">
+                        <label style="display:block; margin-bottom: 5px; font-weight: bold;">步驟 1: 輸入地址自動定位
+                            (或是下方手動輸入)</label>
+                        <div style="display: flex; gap: 10px;">
+                            <input type="text" id="config-address" placeholder="輸入地址 (例如: 台北市信義區...)"
+                                style="flex: 1; padding: 8px; border: 1px solid #ced4da; border-radius: 4px;">
+                            <button onclick="searchAddress()"
+                                style="background: #6c757d; color: white; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer;">
+                                🔍 搜尋座標
+                            </button>
+                        </div>
+                        <small style="color: #666;">* 使用 OpenStreetMap 搜尋，請嘗試輸入完整地址</small>
+                    </div>
+
+                    <!-- Manual Config -->
+                    <label style="display:block; margin-bottom: 10px; font-weight: bold;">步驟 2: 確認設定資訊</label>
+
+                    <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                        <div style="flex: 1;">
+                            <label style="font-size: 0.9em; color: #555;">地點名稱</label>
+                            <input type="text" id="config-name" placeholder="地點名稱 (如: 台北101)"
+                                style="width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ced4da; border-radius: 4px;">
+                        </div>
+                        <div style="width: 100px;">
+                            <label style="font-size: 0.9em; color: #555;">打卡半徑(m)</label>
+                            <input type="number" id="config-radius" placeholder="100" value="100"
+                                style="width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ced4da; border-radius: 4px;">
+                        </div>
+                    </div>
+
+                    <div style="display: flex; gap: 10px; margin-bottom: 20px;">
+                        <div style="flex: 1;">
+                            <label style="font-size: 0.9em; color: #555;">緯度 (Latitude)</label>
+                            <input type="text" id="config-lat" placeholder="25.xxxxx"
+                                style="width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ced4da; border-radius: 4px;">
+                        </div>
+                        <div style="flex: 1;">
+                            <label style="font-size: 0.9em; color: #555;">經度 (Longitude)</label>
+                            <input type="text" id="config-lng" placeholder="121.xxxxx"
+                                style="width: 100%; padding: 8px; box-sizing: border-box; border: 1px solid #ced4da; border-radius: 4px;">
+                        </div>
+                    </div>
+
+                    <div style="display: flex; gap: 10px;">
+                        <button onclick="saveConfig()"
+                            style="flex: 2; background: #28a745; color: white; border: none; padding: 12px; border-radius: 4px; cursor: pointer; font-size: 1.1em;">
+                            💾 儲存設定並更新
+                        </button>
+                        <button onclick="setAdminLoc()"
+                            style="flex: 1; background: #17a2b8; color: white; border: none; padding: 12px; border-radius: 4px; cursor: pointer;">
+                            📍 用我的位置
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Image Modal -->
+    <div id="img-modal" class="modal" onclick="this.style.display='none'">
+        <img id="modal-img">
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        let map;
+        let markers = [];
+
+        async function login() {
+            const pwd = document.getElementById('password').value;
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ password: pwd })
+                });
+                const data = await res.json();
+
+                if (data.success) {
+                    document.getElementById('login-overlay').style.display = 'none';
+                    document.getElementById('main-content').style.display = 'block';
+                    document.getElementById('main-content').style.display = 'block';
+                    initMap();
+                    loadConfig();
+                    loadRecords();
+                } else {
+                    document.getElementById('login-error').style.display = 'block';
+                }
+            } catch (err) {
+                console.error(err);
+                alert("系統錯誤");
+            }
+        }
+
+        function initMap() {
+            // Default View: Taipei
+            map = L.map('map').setView([25.033964, 121.564472], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(map);
+        }
+
+        async function loadRecords() {
+            try {
+                const res = await fetch('/api/records');
+                const records = await res.json();
+
+                const tbody = document.getElementById('records-list');
+                tbody.innerHTML = '';
+
+                // Clear markers
+                markers.forEach(m => map.removeLayer(m));
+                markers = [];
+
+                records.forEach(record => {
+                    // Table Row
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                    <td>${record.name}</td>
+                    <td>${record.dept || '-'}</td>
+                    <td><span style="color: ${record.type === 'in' ? 'green' : 'red'}">${record.type === 'in' ? '簽到' : '簽退'}</span></td>
+                    <td>${parseFloat(record.lat).toFixed(4)}, ${parseFloat(record.lng).toFixed(4)}</td>
+                    <td><img src="${record.photo}" class="photo-thumb" onclick="showImage('${record.photo}')"></td>
+                `;
+                    tbody.appendChild(tr);
+
+                    // Map Marker
+                    if (record.lat && record.lng) {
+                        const marker = L.marker([record.lat, record.lng])
+                            .addTo(map)
+                            .bindPopup(`<b>${record.name}</b><br>${record.dept || ''}<br>${record.type}<br>${record.timestamp}`);
+                        markers.push(marker);
+                    }
+                });
+
+                // Adjust map bounds if markers exist
+                if (markers.length > 0) {
+                    const group = new L.featureGroup(markers);
+                    map.fitBounds(group.getBounds().pad(0.1));
+                }
+
+            } catch (err) {
+                console.error("Failed to load records", err);
+            }
+        }
+
+        function downloadCSV() {
+            fetch('/api/records')
+                .then(res => res.json())
+                .then(records => {
+                    if (!records || records.length === 0) {
+                        alert("目前沒有資料可以下載");
+                        return;
+                    }
+
+                    // CSV Header
+                    let csvContent = "\uFEFF"; // BOM for Excel Chinese support
+                    csvContent += "姓名,機構/單位,類別,時間,目的地,緯度,經度,狀態\n";
+
+                    records.forEach(r => {
+                        const row = [
+                            r.name,
+                            r.dept || '',
+                            r.type,
+                            r.timestamp,
+                            r.destination,
+                            r.lat,
+                            r.lng,
+                            r.status
+                        ].map(field => `"${field}"`).join(","); // Quote fields
+                        csvContent += row + "\n";
+                    });
+
+                    // Trigger Download
+                    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                    const link = document.createElement("a");
+                    link.href = URL.createObjectURL(blob);
+                    link.download = `打卡報表_${new Date().toISOString().slice(0, 10)}.csv`;
+                    link.click();
+                })
+                .catch(err => alert("下載失敗"));
+        }
+
+        async function clearRecords() {
+            if (!confirm("⚠️ 警告：您確定要清空所有打卡紀錄嗎？\n此動作無法復原！")) {
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/records', { method: 'DELETE' });
+                const data = await res.json();
+                if (data.success) {
+                    alert("紀錄已清空");
+                    loadRecords(); // Refresh table and map
+                } else {
+                    alert("清空失敗");
+                }
+            } catch (err) {
+                console.error(err);
+                alert("連線錯誤");
+            }
+        }
+
+        function showImage(src) {
+            document.getElementById('modal-img').src = src;
+            document.getElementById('img-modal').style.display = 'flex';
+        }
+
+        // Auto refresh every 10 seconds
+        setInterval(() => {
+            if (document.getElementById('main-content').style.display === 'block') {
+                loadRecords();
+            }
+        }, 10000);
+
+        async function loadConfig() {
+            try {
+                const res = await fetch('/api/config');
+                const config = await res.json();
+                document.getElementById('config-name').value = config.destinationName;
+                document.getElementById('config-lat').value = config.targetLat;
+                document.getElementById('config-lng').value = config.targetLng;
+                document.getElementById('config-radius').value = config.radius;
+
+                // Add marker for current destination
+                if (config.targetLat && config.targetLng) {
+                    L.circle([config.targetLat, config.targetLng], {
+                        color: 'blue',
+                        fillColor: '#30f',
+                        fillOpacity: 0.1,
+                        radius: config.radius
+                    }).addTo(map).bindPopup(`目的地: ${config.destinationName}`);
+                }
+
+            } catch (err) {
+                console.error("Load config failed", err);
+            }
+        }
+
+        async function saveConfig() {
+            const payload = {
+                destinationName: document.getElementById('config-name').value,
+                targetLat: document.getElementById('config-lat').value,
+                targetLng: document.getElementById('config-lng').value,
+                radius: document.getElementById('config-radius').value
+            };
+
+            try {
+                const res = await fetch('/api/config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (data.success) {
+                    alert('設定已更新');
+                    loadConfig(); // Refresh map
+                } else {
+                    alert('更新失敗');
+                }
+            } catch (err) {
+                alert('連線錯誤');
+            }
+        }
+
+        function setAdminLoc() {
+            if (!navigator.geolocation) {
+                alert("瀏覽器不支援定位");
+                return;
+            }
+            navigator.geolocation.getCurrentPosition(pos => {
+                const lat = pos.coords.latitude;
+                const lng = pos.coords.longitude;
+                document.getElementById('config-lat').value = lat;
+                document.getElementById('config-lng').value = lng;
+                updatePreviewMap(lat, lng);
+            });
+        }
+
+        async function searchAddress() {
+            const originalAddr = document.getElementById('config-address').value.trim();
+            if (!originalAddr) {
+                alert("請輸入地址");
+                return;
+            }
+
+            // Helper to fetch coords
+            const fetchCoords = async (queryAddress) => {
+                const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(queryAddress)}`;
+                const res = await fetch(url);
+                return await res.json();
+            };
+
+            try {
+                // 1. Try Exact Match
+                let data = await fetchCoords(originalAddr);
+                let foundAddr = originalAddr;
+                let isApprox = false;
+
+                // 2. Fallback: Try removing house number (Number/Floor)
+                // Looks for patterns like "70號", "5樓-1", "No. 123" at the end or middle
+                if (!data || data.length === 0) {
+                    console.log("Exact match failed, trying fallback...");
+                    // Removal strategies
+                    // Strategy A: Remove "No. X" or "X號" or "X樓" and anything after it if it's at the end
+                    // E.g. "...翠華路601巷70號" -> "...翠華路601巷"
+                    const fallbackAddr = originalAddr.replace(/(\d+(號|樓|F|f)).*$/, '').replace(/(No\.\s*\d+).*$/, '').trim();
+
+                    if (fallbackAddr && fallbackAddr !== originalAddr) {
+                        data = await fetchCoords(fallbackAddr);
+                        foundAddr = fallbackAddr;
+                        isApprox = true;
+                    }
+                }
+
+                if (data && data.length > 0) {
+                    const lat = parseFloat(data[0].lat);
+                    const lng = parseFloat(data[0].lon);
+
+                    document.getElementById('config-lat').value = lat;
+                    document.getElementById('config-lng').value = lng;
+
+                    // Auto-fill name if empty
+                    if (!document.getElementById('config-name').value) {
+                        document.getElementById('config-name').value = originalAddr;
+                    }
+
+                    updatePreviewMap(lat, lng);
+
+                    if (isApprox) {
+                        alert(`找不到確切門牌，已定位至附近街道位置：\n${foundAddr}\n\n請以「拖曳地圖」方式微調位置。`);
+                    } else {
+                        alert(`已找到座標：${lat}, ${lng}`);
+                    }
+                } else {
+                    alert("找不到此地址，請嘗試輸入更知名的地標或行政區");
+                }
+            } catch (err) {
+                console.error(err);
+                alert("地址搜尋失敗");
+            }
+        }
+
+        let previewLayer = null;
+
+        function updatePreviewMap(lat, lng) {
+            if (!map) return;
+
+            // Remove old preview
+            if (previewLayer) {
+                map.removeLayer(previewLayer);
+            }
+
+            const radius = document.getElementById('config-radius').value || 100;
+
+            // Add new preview circle
+            previewLayer = L.circle([lat, lng], {
+                color: '#ffc107',
+                fillColor: '#ffc107',
+                fillOpacity: 0.3,
+                radius: radius
+            }).addTo(map);
+
+            // Pan to new location
+            map.flyTo([lat, lng], 16);
+        }
+
+        // Listen to manual input changes to update map
+        document.getElementById('config-lat').addEventListener('change', () => {
+            const lat = document.getElementById('config-lat').value;
+            const lng = document.getElementById('config-lng').value;
+            if (lat && lng) updatePreviewMap(lat, lng);
+        });
+        document.getElementById('config-lng').addEventListener('change', () => {
+            const lat = document.getElementById('config-lat').value;
+            const lng = document.getElementById('config-lng').value;
+            if (lat && lng) updatePreviewMap(lat, lng);
+        });
+
+    </script>
+
+</body>
+
+</html>
